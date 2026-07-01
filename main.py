@@ -29,6 +29,13 @@ from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
 logging.basicConfig(level=logging.WARN)
 logger = logging.getLogger(__name__)
 
+mlflow.sklearn.autolog(
+    log_input_examples=True,
+    log_model_signatures=True,
+    log_models=True,
+    silent=False
+)
+
 # ============================================================
 # Command-Line Arguments
 # ============================================================
@@ -203,30 +210,8 @@ if __name__ == "__main__":
                 print(format_box(result_message))
 
                 # ------------------------------------------------------------
-                # MLflow Logging
+                # MLflow Logging (Artifacts and Tags only, model is logged automatically by mlflow.sklearn.autolog)
                 # ------------------------------------------------------------
-
-                # Log the hyperparameters and evaluation metrics to MLflow for this run, and save the trained model artifact for future reference
-                params = {
-                    "alpha": alpha,
-                    "random_state": 42,
-                    "train_rows": len(train),
-                    "test_rows": len(test),
-                    "n_features": train_x.shape[1],
-                    "python_version": platform.python_version(),
-                    "sklearn_version": sklearn.__version__,
-                    "numpy_version": np.__version__,
-                    "pandas_version": pd.__version__,
-                }
-                if model is ElasticNet:
-                    params["l1_ratio"] = l1_ratio
-                params["model"] = model.__name__
-                mlflow.log_params(params=params)
-                mlflow.log_metrics({
-                    "rmse": rmse,
-                    "mae": mae,
-                    "r2": r2
-                })
 
                 # Create directories for storing coefficients and predictions if they don't exist
                 os.makedirs(os.path.join(os.getcwd(), "coefficients"), exist_ok=True)
@@ -242,20 +227,12 @@ if __name__ == "__main__":
                 coefficients.to_csv(coefficients_file, index=False)
                 predictions.to_csv(predictions_file, index=False)
 
-                # Log dataset, source code, artifacts, and trained model
-                mlflow.log_input(dataset=dataset, context="training")
+                # Log sample dataset, source code, artifacts, and trained model
                 mlflow.log_artifact(local_path=__file__, artifact_path="source")
                 mlflow.log_artifact(local_path=coefficients_file, artifact_path="model")
                 mlflow.log_artifact(local_path=predictions_file, artifact_path="predictions")
                 mlflow.log_artifact(local_path="data/red-wine-quality.csv", artifact_path="dataset")
 
-                mlflow.sklearn.log_model(
-                    sk_model=linear_model,
-                    name=model.__name__.lower(),
-                    serialization_format="skops",
-                    input_example=train_x.head(5),
-                    signature=signature,
-                )
                 # ------------------------------------------------------------
                 # Execution Time
                 # ------------------------------------------------------------
