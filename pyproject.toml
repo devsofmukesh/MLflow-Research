@@ -6,4 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "mlflow>=3.13.0",
+    "psutil>=7.2.2",
+    "putil>=0.9.12",
+    "skops>=0.14.0",
 ]
