@@ -17,7 +17,7 @@ is_signature_from_type_hint: false
 mlflow_version: 3.13.0
 model_id: null
 model_size_bytes: 2620
-model_uuid: 49c05b9f34fc4c21a0ba7f1f9e9e94c2
+model_uuid: b1d29d7ef9a74ee5a8cb5b5a9f0c4af0
 prompts: null
 saved_input_example_info:
   artifact_path: input_example.json
@@ -37,4 +37,4 @@ signature:
   outputs: '[{"type": "tensor", "tensor-spec": {"dtype": "float64", "shape": [-1]}}]'
   params: null
 type_hint_from_example: false
-utc_time_created: '2026-07-08 04:59:09.052791'
+utc_time_created: '2026-07-08 10:29:44.473778'

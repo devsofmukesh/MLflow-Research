@@ -1,0 +1,42 @@
+artifact_path: /Users/mukeshkumar/Projects/Research/mlflow-research/mlruns/1/models/m-ebac3b42d17c400a8f7774cf9708276b/artifacts
+flavors:
+  python_function:
+    artifacts:
+      sklearn_model:
+        path: artifacts/sklearn_model_ridge_0.01.pkl
+        uri: /Users/mukeshkumar/Projects/Research/mlflow-research/sklearn_model_ridge_0.01.pkl
+    cloudpickle_version: 3.1.2
+    code: code
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.pyfunc.model
+    python_model: python_model.pkl
+    python_version: 3.13.13
+    streamable: false
+is_signature_from_type_hint: false
+mlflow_version: 3.13.0
+model_id: m-ebac3b42d17c400a8f7774cf9708276b
+model_size_bytes: 5237
+model_uuid: m-ebac3b42d17c400a8f7774cf9708276b
+prompts: null
+run_id: 82a27ab1eba045c1942e2e6195617e99
+saved_input_example_info:
+  artifact_path: input_example.json
+  pandas_orient: split
+  serving_input_path: serving_input_example.json
+  type: dataframe
+signature:
+  inputs: '[{"type": "double", "name": "fixed acidity", "required": true}, {"type":
+    "double", "name": "volatile acidity", "required": true}, {"type": "double", "name":
+    "citric acid", "required": true}, {"type": "double", "name": "residual sugar",
+    "required": true}, {"type": "double", "name": "chlorides", "required": true},
+    {"type": "double", "name": "free sulfur dioxide", "required": true}, {"type":
+    "double", "name": "total sulfur dioxide", "required": true}, {"type": "double",
+    "name": "density", "required": true}, {"type": "double", "name": "pH", "required":
+    true}, {"type": "double", "name": "sulphates", "required": true}, {"type": "double",
+    "name": "alcohol", "required": true}]'
+  outputs: '[{"type": "tensor", "tensor-spec": {"dtype": "float64", "shape": [-1]}}]'
+  params: null
+type_hint_from_example: false
+utc_time_created: '2026-07-08 10:29:42.322202'
