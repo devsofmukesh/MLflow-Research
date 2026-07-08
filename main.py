@@ -30,9 +30,9 @@ logging.basicConfig(level=logging.WARN)
 logger = logging.getLogger(__name__)
 
 mlflow.sklearn.autolog(
-    log_input_examples=True,
-    log_model_signatures=True,
-    log_models=True,
+    log_input_examples=False,
+    log_model_signatures=False,
+    log_models=False,
     silent=False
 )
 
@@ -93,7 +93,8 @@ if __name__ == "__main__":
         filepath_or_buffer="https://raw.githubusercontent.com/myuser114/wine-dataset/refs/heads/main/winequality.csv", 
         sep=";"
     )
-    data.to_csv(path_or_buf="data/red-wine-quality.csv", index=False)
+    os.makedirs(os.path.join(os.getcwd(), "data"), exist_ok=True)
+    data.to_csv(path_or_buf=os.path.join(os.getcwd(), "data", "red-wine-quality.csv"), index=False)
 
     # ------------------------------------------------------------
     # Train / Test Split
@@ -229,9 +230,18 @@ if __name__ == "__main__":
 
                 # Log sample dataset, source code, artifacts, and trained model
                 mlflow.log_artifact(local_path=__file__, artifact_path="source")
-                mlflow.log_artifact(local_path=coefficients_file, artifact_path="model")
+                mlflow.log_artifact(local_path=coefficients_file, artifact_path="coefficients")
                 mlflow.log_artifact(local_path=predictions_file, artifact_path="predictions")
-                mlflow.log_artifact(local_path="data/red-wine-quality.csv", artifact_path="dataset")
+                mlflow.log_artifact(local_path=os.path.join(os.getcwd(), "data", "red-wine-quality.csv"), artifact_path="dataset")
+
+                # Define the path where the trained model will be saved locally, including the model name and hyperparameters for clarity
+                save_path = os.path.join(os.getcwd(), "models", f"{model.__name__}_{alpha}")
+                if model is ElasticNet:
+                    save_path = os.path.join(os.getcwd(), "models", f"{model.__name__}_{alpha}_{l1_ratio}")
+
+                # Log the trained model with its signature and an input example for reproducibility and deployment
+                mlflow.sklearn.log_model(sk_model=linear_model, artifact_path="model", signature=signature, input_example=train_x.head(5))
+                mlflow.sklearn.save_model(sk_model=linear_model, path=save_path, signature=signature, input_example=train_x.head(5))
 
                 # ------------------------------------------------------------
                 # Execution Time
