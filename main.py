@@ -10,25 +10,70 @@ import logging
 import datetime
 import warnings
 import argparse
+import textwrap
+import colorlog
 import cloudpickle
 
 # Third-party imports
 import mlflow
 import numpy as np
 import pandas as pd
+import seaborn as sns
 import mlflow.sklearn
+from matplotlib import pyplot as plt
+from mlflow.models import make_metric
 from mlflow.models import infer_signature
+from mlflow.models import MetricThreshold
 from mlflow.data.pandas_dataset import from_pandas
+
+from sklearn.dummy import DummyRegressor
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import ElasticNet, Lasso, Ridge
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+from mlflow.models.evaluation.validation import ModelValidationFailedException
 
 # ============================================================
 # Logging Configuration
 # ============================================================
 
-logging.basicConfig(level=logging.WARN)
+# logging.basicConfig(level=logging.INFO)
+# logger = logging.getLogger(__name__)
+
+import colorlog
+
+handler = colorlog.StreamHandler()
+handler.setFormatter(
+    colorlog.ColoredFormatter(
+        "%(log_color)s%(levelname)s:%(name)s:%(message)s",
+        log_colors={
+            "DEBUG": "cyan",
+            "INFO": "green",
+            "WARNING": "yellow",
+            "ERROR": "red",
+            "CRITICAL": "bold_red",
+        },
+    )
+)
+
+# Logger configuration for the main script
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+logger.addHandler(handler)
+logger.propagate = False  # prevents double-printing if root logger also has a handler
+
+# Force MLflow's own loggers to use the colored handler too
+mlflow_logger = logging.getLogger("mlflow")
+mlflow_logger.handlers.clear()      # remove MLflow's own default handler(s)
+mlflow_logger.addHandler(handler)
+mlflow_logger.setLevel(logging.INFO)
+mlflow_logger.propagate = False
+
+# shap also configures its own logger separately
+shap_logger = logging.getLogger("shap")
+shap_logger.handlers.clear()
+shap_logger.addHandler(handler)
+shap_logger.setLevel(logging.INFO)
+shap_logger.propagate = False
 
 mlflow.sklearn.autolog(
     log_input_examples=False,
@@ -42,8 +87,8 @@ mlflow.sklearn.autolog(
 # ============================================================
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--alpha", nargs="+", type=float, required=False, default=[0.01, 0.1, 0.5, 1.0])  # Regularisation strength
-parser.add_argument("--l1_ratio", nargs="+", type=float, required=False, default=[0.2, 0.5, 0.8, 0.9])  # L1 vs L2 mix ratio
+parser.add_argument("--alpha", nargs="+", type=float, required=False, default=[0.01, 0.1, 0.5, 0.9])  # Regularisation strength
+parser.add_argument("--l1_ratio", nargs="+", type=float, required=False, default=[0.2, 0.5, 0.8, 0.6])  # L1 vs L2 mix ratio
 args = parser.parse_args()
 
 # ============================================================
@@ -65,6 +110,10 @@ def format_box(message: str) -> str:
     border    = "+" + "-" * (max_width + 2) + "+"
     boxed_lines = [f"| {line.ljust(max_width)} |" for line in lines]
     return "\n".join([border, *boxed_lines, border])
+
+def format_log_box(message: str) -> str:
+    """Wrap a boxed message inside curly braces for structured log output."""
+    return "{\n" + format_box(message) + "\n}"
 
 
 def format_time(start_time, end_time) -> str:
@@ -133,11 +182,11 @@ if __name__ == "__main__":
         # Define tags for the MLflow run to provide metadata about the model, dataset, framework, author, and development stage
         tags = {
             "model": model.__name__, "dataset": "Wine Quality", "framework": "scikit-learn",
-            "author": "Mukesh Kumar", "stage": "development"
+            "author": "Mukesh Kumar", "stage": "development", "email": "devsofmukesh@gmail.com"
         }
 
         # Print the experiment name and ID in a formatted box for clarity
-        print(format_box(f"Experiment Name: {experiment.name}, Experiment ID: {experiment.experiment_id}"))
+        logger.info(format_log_box(f"Experiment Name: {experiment.name}, Experiment ID: {experiment.experiment_id}"))
 
         # ------------------------------------------------------------
         # Run Tracking
@@ -156,14 +205,14 @@ if __name__ == "__main__":
                 start_time = datetime.datetime.now()
 
                 # Print the current/previous run name and ID in a formatted box for clarity
-                print(format_box(f"Current Run Name: {run.info.run_name}, Current Run ID: {run.info.run_id}"))
+                logger.info(format_log_box(f"Current Run Name: {run.info.run_name}, Current Run ID: {run.info.run_id}"))
                 client = mlflow.MlflowClient()
                 runs = client.search_runs(experiment_ids=[experiment.experiment_id], order_by=["attributes.start_time DESC"], max_results=2)
                 if len(runs) > 1:
                     previous_run = runs[1]
-                    print(format_box(f"Previous Run Name: {previous_run.info.run_name}, Previous Run ID: {previous_run.info.run_id}"))
+                    logger.info(format_log_box(f"Previous Run Name: {previous_run.info.run_name}, Previous Run ID: {previous_run.info.run_id}"))
                 else:
-                    print(format_box("No previous run found."))
+                    logger.info(format_log_box("No previous run found."))
 
                 # Create an MLflow dataset object from the training DataFrame for tracking and reproducibility
                 dataset = from_pandas(df=train, source="red-wine-quality.csv", name="wine-quality-train")
@@ -171,6 +220,10 @@ if __name__ == "__main__":
                 # ------------------------------------------------------------
                 # Model Training
                 # ------------------------------------------------------------
+
+                # Baseline model that predicts the mean of the training labels
+                baseline_model = DummyRegressor(strategy="mean")
+                baseline_model.fit(X=train_x, y=train_y)
 
                 # Instantiate the defined model with specified hyperparameters and fit it to the training data
                 if model is ElasticNet:
@@ -189,6 +242,11 @@ if __name__ == "__main__":
                 # Evaluation
                 # ------------------------------------------------------------
 
+                # Generate baseline predictions on the test set for comparison with the trained model
+                baseline_predictions = baseline_model.predict(X=test_x)
+                baseline_signature = infer_signature(model_input=train_x, model_output=baseline_predictions)
+                (bl_rmse, bl_mae, bl_r2) = eval_metrics(actual=test_y, pred=baseline_predictions)
+
                 # Generate predictions on the test set and compute evaluation metrics
                 predicted_qualities = linear_model.predict(X=test_x)                                     
                 signature = infer_signature(model_input=train_x, model_output=predicted_qualities)
@@ -199,9 +257,19 @@ if __name__ == "__main__":
                 # Results Output
                 # ------------------------------------------------------------
 
+                # Build a formatted multi-line baseline result block and print inside a box
+                baseline_result_message = (
+                    f"Baseline Model Results\n"
+                    f"{'─' * 30}\n"
+                    f"  RMSE     : {bl_rmse:.4f}   (lower is better)\n"
+                    f"  MAE      : {bl_mae:.4f}   (lower is better)\n"
+                    f"  R2       : {bl_r2:.4f}   (closer to 1.0 is better)"
+                )
+                logger.info(format_log_box(baseline_result_message))
+
                 # Build a formatted multi-line result block and print inside a box
                 result_message = (
-                    f"{model.__name__} Model Results\n"
+                    f"{model.__name__} Tuned Model Results\n"
                     f"{'─' * 30}\n"
                     f"  alpha    : {alpha}\n"
                 )
@@ -213,7 +281,7 @@ if __name__ == "__main__":
                     f"  MAE      : {mae:.4f}   (lower is better)\n"
                     f"  R2       : {r2:.4f}   (closer to 1.0 is better)"
                 )
-                print(format_box(result_message))
+                logger.info(format_log_box(result_message))
 
                 # ------------------------------------------------------------
                 # MLflow Logging (Artifacts and Tags only, model is logged automatically by mlflow.sklearn.autolog)
@@ -241,6 +309,12 @@ if __name__ == "__main__":
                 mlflow.log_artifact(local_path=os.path.join(os.getcwd(), "data", "red-wine-quality-train.csv"), artifact_path="dataset")
                 mlflow.log_artifact(local_path=os.path.join(os.getcwd(), "data", "red-wine-quality-test.csv"), artifact_path="dataset")
 
+                # Save 
+                baseline_model_path = os.path.join(os.getcwd(), f"baseline_model_{model.__name__.lower()}.pkl")
+                joblib.dump(value=baseline_model, filename=baseline_model_path)
+                baseline_artifacts = {"baseline_model" : baseline_model_path}
+
+
                 # Save the trained scikit-learn model to a local file using joblib for future use and reproducibility
                 sklearn_model_path = os.path.join(os.getcwd(), f"sklearn_model_{model.__name__.lower()}_{alpha}.pkl")
                 if model is ElasticNet:
@@ -250,9 +324,13 @@ if __name__ == "__main__":
 
                 # Define a custom MLflow Python function wrapper for the trained scikit-learn model to enable deployment and inference
                 class SklearnWrapper(mlflow.pyfunc.PythonModel):
+
+                    def __init__(self, artifact_name):
+                        self.artifact_name = artifact_name
+
                     def load_context(self, context: mlflow.pyfunc.PythonModelContext) -> None:
                         """Load the trained scikit-learn model from the specified artifact path when the MLflow Model is loaded for inference."""
-                        self.sklearn_model = joblib.load(context.artifacts["sklearn_model"])
+                        self.sklearn_model = joblib.load(context.artifacts[self.artifact_name])
 
                     def predict(self, context: mlflow.pyfunc.PythonModelContext, model_input: pd.DataFrame) -> np.ndarray:
                         """Use the loaded scikit-learn model to make predictions on the input data when the MLflow Model is called for inference."""
@@ -277,9 +355,22 @@ if __name__ == "__main__":
 
                 # Log the trained scikit-learn model as an MLflow Model with a custom Python function wrapper for deployment and inference
                 try:
-                    mlflow.pyfunc.log_model(
+
+                    # Log the baseline model as an MLflow Model with a custom Python function wrapper for deployment and inference
+                    baseline_model_info = mlflow.pyfunc.log_model(
+                        artifact_path="baseline_sklearn_mlflow_pyfunc",
+                        python_model=SklearnWrapper(artifact_name="baseline_model"),
+                        artifacts=baseline_artifacts,
+                        code_paths=[__file__],
+                        conda_env=conda_env,
+                        signature=baseline_signature,
+                        input_example=train_x.head(5)
+                    )
+
+                    # Log the trained scikit-learn model as an MLflow Model with a custom Python function wrapper for deployment and inference
+                    model_info = mlflow.pyfunc.log_model(
                         artifact_path="sklearn_mlflow_pyfunc",
-                        python_model=SklearnWrapper(),
+                        python_model=SklearnWrapper(artifact_name="sklearn_model"),
                         artifacts=artifacts,
                         code_paths=[__file__],
                         conda_env=conda_env,
@@ -287,20 +378,106 @@ if __name__ == "__main__":
                         input_example=train_x.head(5)
                     )
 
-                    # Load the logged MLflow Model and make predictions on the test set to verify that it works correctly
-                    loaded_model = mlflow.pyfunc.load_model(model_uri=f"runs:/{run.info.run_id}/sklearn_mlflow_pyfunc")
-                    loaded_predictions = loaded_model.predict(data=test_x)
-                    (rmse_loaded, mae_loaded, r2_loaded) = eval_metrics(actual=test_y, pred=loaded_predictions)
-                    print(format_box(f"Loaded Model Evaluation:\n  RMSE: {rmse_loaded:.4f}\n  MAE: {mae_loaded:.4f}\n  R2: {r2_loaded:.4f}"))
+                    def squaredDifferencePlusOne(dataframe, _builtin_metrics):
+                        """Custom metric function to compute the sum of squared differences plus one."""
+                        return np.sum(np.abs(dataframe["target"] - dataframe["prediction"] + 1) ** 2)
+
+                    def sumOnTargetsDividedByTwo(dataframe, builtin_metrics):
+                        """Custom metric function to compute the sum of target values divided by two."""
+                        return builtin_metrics["sum_on_target"] / 2
+                    
+                    # Define custom metrics for the MLflow Model evaluation, including squared difference plus one and sum on targets divided by two
+                    squared_difference_plus_one_metric = make_metric(eval_fn=squaredDifferencePlusOne, greater_is_better=False, name="squared_difference_plus_one")
+                    sum_on_targets_divided_by_two_metric = make_metric(eval_fn=sumOnTargetsDividedByTwo, greater_is_better=True, name="sum_on_targets_divided_by_two")
+
+                    def predictionTargetScatter(dataframe, _builtin_metrics, artifact_path):
+                        plt.figure(figsize=(15, 6))
+                        sns.scatterplot(x=dataframe["prediction"], y=dataframe["target"], alpha=0.6)
+                        plt.xlabel(xlabel="Predicted Values")
+                        plt.ylabel(ylabel="Actual Values")
+                        plt.title(label="Predicted vs Actual Values")
+                        plt.grid(visible=True, linestyle="--", alpha=0.7)
+                        save_path = os.path.join(artifact_path, "predicted_vs_actual_scatter.png")
+                        plt.savefig(fname=save_path)
+                        return {"example_scatter_plot_artifact": save_path}
+                    
+                    # Use the URI returned directly from log_model instead of mlflow.get_artifact_uri
+                    artifact_uri = model_info.model_uri
+
+                    # Use the URI returned directly from log_model for the baseline model instead of mlflow.get_artifact_uri
+                    baseline_artifact_uri = baseline_model_info.model_uri
+
+                    # Define thresholds for the evaluation metrics to determine if the model meets performance criteria
+                    thresholds = {
+                        "mean_squared_error": MetricThreshold(
+                            threshold=0.6, # Maximum acceptable MSE for the model to be considered valid
+                            min_absolute_change=0.01, # Minimum absolute change compared to baseline
+                            min_relative_change=0.05, # Minimum relative change compared to baseline
+                            greater_is_better=False # Lower MSE is better, so set to False
+                        )
+                    }
+
+                    # Evaluate the baseline model separately
+                    baseline_eval_result = mlflow.evaluate(
+                        model=baseline_artifact_uri,
+                        data=test,
+                        targets="quality",
+                        model_type="regressor",
+                        evaluators=["default"],
+                    )
+
+                    # Evaluate the fine-tuned (candidate) model
+                    candidate_eval_result = mlflow.evaluate(
+                        model=artifact_uri,
+                        data=test,
+                        targets="quality",
+                        model_type="regressor",
+                        evaluators=["default"],
+                        dataset_path="wine-quality-test-set",
+                        extra_metrics=[squared_difference_plus_one_metric, sum_on_targets_divided_by_two_metric],
+                        custom_artifacts=[predictionTargetScatter],
+                    )
+
+                    try:
+                        mlflow.validate_evaluation_results(
+                            validation_thresholds=thresholds,
+                            candidate_result=candidate_eval_result,
+                            baseline_result=baseline_eval_result,
+                        )
+                        mlflow.set_tag(key="meets_validation_threshold", value="True")
+                        lines = [f"{model.__name__} PASSED validation threshold", "─" * 30]
+                        for metric_name, threshold in thresholds.items():
+                            candidate_value = candidate_eval_result.metrics.get(metric_name)
+                            direction = "Lower is better" if not threshold.greater_is_better else "Higher is better"
+                            lines.append(f"  Threshold : {threshold.threshold}")
+                            lines.append(f"  Estimated : {candidate_value:.4f}")
+                            lines.append(f"  {direction}")
+                        logger.info(format_log_box("\n".join(lines)))
+
+                    except ModelValidationFailedException as e:
+                        mlflow.set_tag(key="meets_validation_threshold", value="False")
+                        lines = [f"{model.__name__} FAILED validation threshold", "─" * 30]
+                        for metric_name, threshold in thresholds.items():
+                            candidate_value = candidate_eval_result.metrics.get(metric_name)
+                            baseline_value = baseline_eval_result.metrics.get(metric_name)
+                            lines.append(f"  metric    : {metric_name}")
+                            lines.append(f"  candidate : {candidate_value:.4f}")
+                            lines.append(f"  baseline  : {baseline_value:.4f}")
+                            lines.append(f"  threshold : {threshold.threshold}")
+                        lines.append("─" * 30)
+                        lines.append("Reason:")
+                        lines.extend(textwrap.wrap(str(e), width=120))
+                        logger.warning(format_log_box("\n".join(lines)))
                 finally:
                     # Clean up the temporary sklearn model file after logging it to MLflow to avoid cluttering the local directory
                     if os.path.exists(sklearn_model_path):
                         os.remove(sklearn_model_path)
 
                 # Define the path where the trained model will be saved locally, including the model name and hyperparameters for clarity
-                save_path = os.path.join(os.getcwd(), "models", f"{model.__name__}_{alpha}")
+                timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                save_path = os.path.join(os.getcwd(), "models", f"{model.__name__}_{alpha}", timestamp)
                 if model is ElasticNet:
-                    save_path = os.path.join(os.getcwd(), "models", f"{model.__name__}_{alpha}_{l1_ratio}")
+                    save_path = os.path.join(os.getcwd(), "models", f"{model.__name__}_{alpha}_{l1_ratio}", timestamp)
 
                 # Log/save the trained model with its signature and an input example for reproducibility and deployment
                 # mlflow.sklearn.log_model(sk_model=linear_model, artifact_path="model", signature=signature, input_example=train_x.head(5))
