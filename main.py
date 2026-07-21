@@ -364,7 +364,8 @@ if __name__ == "__main__":
                         code_paths=[__file__],
                         conda_env=conda_env,
                         signature=baseline_signature,
-                        input_example=train_x.head(5)
+                        input_example=train_x.head(5),
+                        # registered_model_name=f"baseline_{model.__name__.lower()}_model-api"
                     )
 
                     # Log the trained scikit-learn model as an MLflow Model with a custom Python function wrapper for deployment and inference
@@ -375,8 +376,15 @@ if __name__ == "__main__":
                         code_paths=[__file__],
                         conda_env=conda_env,
                         signature=signature,
-                        input_example=train_x.head(5)
+                        input_example=train_x.head(5),
+                        # registered_model_name=f"sklearn_{model.__name__.lower()}_model-api"
                     )
+
+                    # Register the trained baseline scikit-learn model in the MLflow Model Registry for versioning and deployment (second method)
+                    mlflow.register_model(model_uri=baseline_model_info.model_uri, name=f"baseline_{model.__name__.lower()}_model-api")
+
+                    # Register the trained scikit-learn model in the MLflow Model Registry for versioning and deployment (second method)
+                    mlflow.register_model(model_uri=model_info.model_uri, name=f"sklearn_{model.__name__.lower()}_model-api")
 
                     def squaredDifferencePlusOne(dataframe, _builtin_metrics):
                         """Custom metric function to compute the sum of squared differences plus one."""
