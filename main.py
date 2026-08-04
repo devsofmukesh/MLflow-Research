@@ -4,6 +4,7 @@
 
 # Standard library imports
 import os
+import json
 import joblib
 import sklearn
 import logging
@@ -87,9 +88,18 @@ mlflow.sklearn.autolog(
 # ============================================================
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--alpha", nargs="+", type=float, required=False, default=[0.01, 0.1, 0.5, 0.9])  # Regularisation strength
-parser.add_argument("--l1_ratio", nargs="+", type=float, required=False, default=[0.2, 0.5, 0.8, 0.6])  # L1 vs L2 mix ratio
+parser.add_argument("--alpha", type=str, required=False, default="[0.01,0.1,0.5]")
+parser.add_argument("--l1_ratio", type=str, required=False, default="[0.2,0.5,0.8]")
+parser.add_argument("--model", type=str, required=False, default=None, choices=["ridge", "lasso", "elasticnet"])
+
 args = parser.parse_args()
+alphas = json.loads(args.alpha)
+l1_ratios = json.loads(args.l1_ratio)
+
+# End the parent run created by `mlflow run`
+if mlflow.active_run():
+    print("Ending MLflow Project parent run:", mlflow.active_run().info.run_id)
+    mlflow.end_run()
 
 # ============================================================
 # Helper Functions
@@ -101,7 +111,6 @@ def eval_metrics(actual, pred):
     mae  = mean_absolute_error(actual, pred)
     r2   = r2_score(actual, pred)
     return rmse, mae, r2
-
 
 def format_box(message: str) -> str:
     """Format a multi-line message inside an ASCII box for better console display."""
@@ -153,7 +162,7 @@ if __name__ == "__main__":
     # Separate features (X) from the target label (y)
     train_x = train.drop(["quality"], axis=1)  # Training features
     test_x  = test.drop(["quality"], axis=1)   # Test features
-    train_y = train[["quality"]]               # Training labels (score 3–9)
+    train_y = train[["quality"]]               # Training labels (score 3-9)
     test_y  = test[["quality"]]                # Test labels
 
     # Save the dataset and train/test splits to a local "data" directory for reproducibility and future reference
@@ -167,11 +176,15 @@ if __name__ == "__main__":
     # ------------------------------------------------------------
 
     # Set up multiple experiments for different regression models (Ridge, Lasso, ElasticNet) to compare performance
-    experiments = [
-        ("experiment_ridge", Ridge),
-        ("experiment_lasso", Lasso),
-        ("experiment_elasticnet", ElasticNet),
-    ]
+    ALL_EXPERIMENTS = {
+        "ridge": ("experiment_ridge", Ridge),
+        "lasso": ("experiment_lasso", Lasso),
+        "elasticnet": ("experiment_elasticnet", ElasticNet),
+    }
+
+    # No --model given (e.g. `python main.py` or `mlflow run .`): run all three, as before.
+    # --model given (e.g. by run.py, one subprocess per model): run only that one.
+    experiments = [ALL_EXPERIMENTS[args.model]] if args.model else list(ALL_EXPERIMENTS.values())
 
     # Iterate over each experiment and model class to train, evaluate, and log results in MLflow
     for experiment_name, model in experiments:
@@ -196,7 +209,7 @@ if __name__ == "__main__":
         mlflow.enable_system_metrics_logging()
 
         # Iterate over all combinations of alpha and l1_ratio hyperparameters to train and evaluate models
-        for alpha, l1_ratio in zip(args.alpha, args.l1_ratio):
+        for alpha, l1_ratio in zip(alphas, l1_ratios):
 
             # Start an MLflow run within the context of the specified experiment to log parameters and metrics for this model training session
             with mlflow.start_run(experiment_id=experiment.experiment_id, tags=tags) as run:
@@ -260,7 +273,7 @@ if __name__ == "__main__":
                 # Build a formatted multi-line baseline result block and print inside a box
                 baseline_result_message = (
                     f"Baseline Model Results\n"
-                    f"{'─' * 30}\n"
+                    f"{'-' * 30}\n"
                     f"  RMSE     : {bl_rmse:.4f}   (lower is better)\n"
                     f"  MAE      : {bl_mae:.4f}   (lower is better)\n"
                     f"  R2       : {bl_r2:.4f}   (closer to 1.0 is better)"
@@ -270,13 +283,13 @@ if __name__ == "__main__":
                 # Build a formatted multi-line result block and print inside a box
                 result_message = (
                     f"{model.__name__} Tuned Model Results\n"
-                    f"{'─' * 30}\n"
+                    f"{'-' * 30}\n"
                     f"  alpha    : {alpha}\n"
                 )
                 if model is ElasticNet:
                     result_message += f"  l1_ratio : {l1_ratio}\n"
                 result_message += (
-                    f"{'─' * 30}\n"
+                    f"{'-' * 30}\n"
                     f"  RMSE     : {rmse:.4f}   (lower is better)\n"
                     f"  MAE      : {mae:.4f}   (lower is better)\n"
                     f"  R2       : {r2:.4f}   (closer to 1.0 is better)"
@@ -453,7 +466,7 @@ if __name__ == "__main__":
                             baseline_result=baseline_eval_result,
                         )
                         mlflow.set_tag(key="meets_validation_threshold", value="True")
-                        lines = [f"{model.__name__} PASSED validation threshold", "─" * 30]
+                        lines = [f"{model.__name__} PASSED validation threshold", "-" * 30]
                         for metric_name, threshold in thresholds.items():
                             candidate_value = candidate_eval_result.metrics.get(metric_name)
                             direction = "Lower is better" if not threshold.greater_is_better else "Higher is better"
@@ -464,7 +477,7 @@ if __name__ == "__main__":
 
                     except ModelValidationFailedException as e:
                         mlflow.set_tag(key="meets_validation_threshold", value="False")
-                        lines = [f"{model.__name__} FAILED validation threshold", "─" * 30]
+                        lines = [f"{model.__name__} FAILED validation threshold", "-" * 30]
                         for metric_name, threshold in thresholds.items():
                             candidate_value = candidate_eval_result.metrics.get(metric_name)
                             baseline_value = baseline_eval_result.metrics.get(metric_name)
@@ -472,7 +485,7 @@ if __name__ == "__main__":
                             lines.append(f"  candidate : {candidate_value:.4f}")
                             lines.append(f"  baseline  : {baseline_value:.4f}")
                             lines.append(f"  threshold : {threshold.threshold}")
-                        lines.append("─" * 30)
+                        lines.append("-" * 30)
                         lines.append("Reason:")
                         lines.extend(textwrap.wrap(str(e), width=120))
                         logger.warning(format_log_box("\n".join(lines)))
