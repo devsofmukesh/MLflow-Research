@@ -60,11 +60,11 @@ handler.setFormatter(
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 logger.addHandler(handler)
-logger.propagate = False  # prevents double-printing if root logger also has a handler
+logger.propagate = False
 
 # Force MLflow's own loggers to use the colored handler too
 mlflow_logger = logging.getLogger("mlflow")
-mlflow_logger.handlers.clear()      # remove MLflow's own default handler(s)
+mlflow_logger.handlers.clear()
 mlflow_logger.addHandler(handler)
 mlflow_logger.setLevel(logging.INFO)
 mlflow_logger.propagate = False
