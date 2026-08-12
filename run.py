@@ -1,33 +1,21 @@
-import argparse
-import os
-import subprocess
-import sys
+# ============================================================
+# 1. IMPORTS
+# ============================================================
+import mlflow
 
-parser = argparse.ArgumentParser()
-parser.add_argument("--alpha", required=True)
-parser.add_argument("--l1_ratio", required=True)
-args = parser.parse_args()
+# ============================================================
+# 2. EXPERIMENT CONFIGURATION
+# ============================================================
+models = ["elasticnet"]
+entry_point = "Training"
 
-models = [
-    "ridge",
-    "lasso",
-    "elasticnet",
-]
+# ============================================================
+# 3. TRACKING SERVER SETUP
+# ============================================================
+mlflow.set_tracking_uri("http://127.0.0.1:5000")
 
-# Resolve main.py next to this script, regardless of the directory run.py is launched from
-main_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
-
-for model in models:
-    print(f"\n========== Running {model.upper()} ==========\n")
-
-    cmd = [
-        sys.executable,
-        main_path,
-        "--model", model,
-        "--alpha", args.alpha,
-        "--l1_ratio", args.l1_ratio,
-    ]
-
-    subprocess.run(cmd, check=True)
-
-print("\nAll experiments completed successfully.")
+# ============================================================
+# 4. RUN THE MLFLOW PROJECT FOR EACH MODEL
+# ============================================================
+for experiment_name in models:
+    mlflow.projects.run(uri=".", entry_point=entry_point, experiment_name=experiment_name, env_manager="conda")
